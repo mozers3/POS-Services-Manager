@@ -1,7 +1,7 @@
 ﻿param ([string]$cmdLine)
 $Config = @{
 	Title             = 'POS Services Manager'
-	Version           = '1.12.0.24'
+	Version           = '1.12.0.25'
 	ServerUrl         = 'https://raw.githubusercontent.com/mozers3/POS-Services-Manager/main'
 }
 
@@ -617,6 +617,20 @@ function Update-DGV {
 			$row.Tag = "ToDelete"
 		}
 
+		$ApplyColoring = {
+			param (
+				[System.Windows.Forms.DataGridViewRow]$Row,
+				[psobject]$Port
+			)
+			if ($Port.Status -ne "Free") {
+				$Row.DefaultCellStyle.ForeColor = [System.Drawing.Color]::Orange
+				$Row.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::Yellow
+			} else {
+				$Row.DefaultCellStyle.ForeColor = $dgv.DefaultCellStyle.ForeColor
+				$Row.DefaultCellStyle.SelectionForeColor = $dgv.DefaultCellStyle.SelectionForeColor
+			}
+		}
+
 		foreach ($port in $listCOMports) {
 			$found = $false
 			foreach ($row in $dgv.Rows) {
@@ -624,15 +638,7 @@ function Update-DGV {
 					$row.Cells["Status"].Value = $port.Status
 					$row.Cells["VidPid"].Value = $port.VidPid
 					$row.Cells["FriendlyName"].Value = $port.FriendlyName
-
-					if ($port.Status -ne "Free") {
-						$row.DefaultCellStyle.ForeColor = [System.Drawing.Color]::Orange
-						$row.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::Yellow
-					} else {
-						$row.DefaultCellStyle.ForeColor = $dgv.DefaultCellStyle.ForeColor
-						$row.DefaultCellStyle.SelectionForeColor = $dgv.DefaultCellStyle.SelectionForeColor
-					}
-
+					& $ApplyColoring -Row $row -Port $port
 					$row.Tag = "Keep"
 					$found = $true
 					break
@@ -640,7 +646,9 @@ function Update-DGV {
 			}
 
 			if (-not $found) {
-				$dgv.Rows.Add($port.Status, $port.COM, $port.VidPid, $port.FriendlyName)
+				$newRowIndex = $dgv.Rows.Add($port.Status, $port.COM, $port.VidPid, $port.FriendlyName)
+				$newRow = $dgv.Rows[$newRowIndex]
+				& $ApplyColoring -Row $newRow -Port $port
 			}
 		}
 
