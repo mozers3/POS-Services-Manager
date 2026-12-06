@@ -1,7 +1,7 @@
 ﻿param ([string]$cmdLine)
 $Config = @{
 	Title             = 'POS Services Manager'
-	Version           = '1.12.0.25'
+	Version           = '1.14.0.26'
 	ServerUrl         = 'https://raw.githubusercontent.com/mozers3/POS-Services-Manager/main'
 }
 
@@ -371,6 +371,91 @@ function Log-Viewer {
 	[void]$form.Show()
 }
 
+function Show-SysInfo {
+	function Check-Host {
+		function Write-Status {
+			param([bool]$Ok)
+			if ($Ok) {
+				Write-Host "[ДОСТУПЕН]" -ForegroundColor Green
+			} else {
+				Write-Host "[НЕ ДОСТУПЕН]" -ForegroundColor Red
+			}
+		}
+
+		function Test-HostPing {
+			param([string]$ComputerName, [int]$Timeout = 2000)
+			try {
+				$ping = New-Object System.Net.NetworkInformation.Ping
+				$reply = $ping.Send($ComputerName, $Timeout)
+				return ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
+			} catch {
+				return $false
+			}
+		}
+
+		function Test-TcpPort {
+			param([string]$ComputerName, [int]$Port, [int]$Timeout = 2000)
+			$client = New-Object System.Net.Sockets.TcpClient
+			try {
+				$async = $client.BeginConnect($ComputerName, $Port, $null, $null)
+				$success = $async.AsyncWaitHandle.WaitOne($Timeout, $false)
+				if (-not $success) { return $false }
+				$client.EndConnect($async)
+				return $true
+			} catch {
+				return $false
+			} finally {
+				$client.Close()
+			}
+		}
+
+		$TargetHost = "82.196.67.118"
+
+		$Host.UI.RawUI.ForegroundColor = "Gray"
+		$esc = [char]27 
+		$green = "$esc[32m"
+		$white = "$esc[97m"
+		$reset = "$esc[0m"
+
+		Write-Host "Хост     ${white}$TargetHost${reset} - " -NoNewline
+		Write-Status (Test-HostPing $TargetHost)
+
+		$Ports = @(
+			@{ Name = "Параметры (HTTP)"; Port = 15603 },
+			@{ Name = "Параметры (SA)  "; Port = 15613 },
+			@{ Name = "Ключи           "; Port = 15619 }
+		)
+
+		foreach ($p in $Ports) {
+			Write-Host "$($p.Name) ${white}$($p.Port)${reset} - " -NoNewline
+			Write-Status (Test-TcpPort -ComputerName $TargetHost -Port $p.Port)
+		}
+	}
+
+	$os  = (Get-CimInstance Win32_OperatingSystem).Caption
+	$bit = if ([Environment]::Is64BitOperatingSystem) {'64-bit'} else {'32-bit'}
+
+	$java = (Get-ItemProperty 'HKLM:\SOFTWARE\JavaSoft\Java Runtime Environment' -ErrorAction SilentlyContinue).CurrentVersion
+	if (-not $java) { $java = 'not installed' }
+
+	$net = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP' -Recurse -ErrorAction SilentlyContinue |
+		   Where-Object { $_.GetValue('Install') -eq 1 -and $_.GetValue('Version') } |
+		   ForEach-Object { $_.GetValue('Version') } |
+		   Sort-Object -Unique -Descending
+	if (-not $net) { $net = 'not installed' } else { $net = $net -join ', ' }
+
+	Write-Output "Операционная система: $os"
+	Write-Output "Разрядность: $bit"
+	Write-Output "Java Runtime: $java"
+	Write-Output "NET Framework: $net"
+
+	Write-Host "Сервер процессинга:"
+	Check-Host
+	Write-Host ""
+
+	[void][Console]::ReadKey($true)
+}
+
 function Create-Form {
 	function New-ServiceControl {
 		param ([string]$ServiceName)
@@ -458,8 +543,6 @@ function Create-Form {
 		})
 		$btnTestApp.ContextMenuStrip = $cms
 
-
-
 		$tlp = New-Object System.Windows.Forms.TableLayoutPanel -Property @{
 			Dock = "Fill"; ColumnCount = 5; RowCount = 1; ForeColor = [System.Drawing.SystemColors]::ControlText
 		}
@@ -488,8 +571,19 @@ function Create-Form {
 		StartPosition = "CenterScreen"
 		AutoScaleMode = "Font"
 		Font = [System.Drawing.Font]::new("Segoe UI", 12)
-		Padding = "10, 10, 10, 10"
 	}
+
+	$menuStrip = New-Object System.Windows.Forms.MenuStrip
+	$menuItem = New-Object System.Windows.Forms.ToolStripMenuItem
+	$menuItem.Text = "Сведения о системе"
+	$menuItem.Add_Click({
+		$funcString = ${function:Show-SysInfo}.ToString()
+		$encodedCommand = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes("function Info {$funcString} Info"))
+		Start-Process -FilePath "powershell.exe" -ArgumentList "-EncodedCommand", $encodedCommand
+	})
+	[void]$menuStrip.Items.Add($menuItem)
+	$form.MainMenuStrip = $menuStrip
+	[void]$form.Controls.Add($menuStrip)
 
 	$dgv = New-Object System.Windows.Forms.DataGridView
 	$dgv.ColumnHeadersDefaultCellStyle.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
@@ -523,9 +617,7 @@ function Create-Form {
 
 	$gbTop = New-Object System.Windows.Forms.GroupBox -Property @{
 		Dock = "Fill"
-		Padding = "15, 5, 15, 15"
-		Text = "COM Ports"
-		ForeColor = 'Navy'
+		Padding = "20, 15, 20, 15"
 	}
 	$gbTop.Controls.Add($dgv)
 
@@ -541,10 +633,10 @@ function Create-Form {
 	$srvCtrlDC = New-ServiceControl $Service.DC
 	$srvCtrlPBF = New-ServiceControl $Service.PBF
 	$srvCtrlOFD = New-ServiceControl $Service.OFD
-	
-	$srvCtrlDC.GroupBox.Margin = "0, 5, 0, 5"
-	$srvCtrlPBF.GroupBox.Margin = "0, 5, 0, 0"
-	$srvCtrlOFD.GroupBox.Margin = "0, 5, 0, 0"
+
+	$srvCtrlDC.GroupBox.Margin = "5, 5, 5, 5"
+	$srvCtrlPBF.GroupBox.Margin = "5, 5, 5, 0"
+	$srvCtrlOFD.GroupBox.Margin = "5, 5, 5, 0"
 	[void]$bottom.Controls.Add($srvCtrlDC.GroupBox, 0, 0)
 	[void]$bottom.Controls.Add($srvCtrlPBF.GroupBox, 0, 1)
 	[void]$bottom.Controls.Add($srvCtrlOFD.GroupBox, 0, 2)
