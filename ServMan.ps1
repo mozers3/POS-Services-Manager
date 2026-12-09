@@ -1,7 +1,7 @@
 ﻿param ([string]$cmdLine)
 $Config = @{
 	Title             = 'POS Services Manager'
-	Version           = '1.14.0.26'
+	Version           = '1.14.0.27'
 	ServerUrl         = 'https://raw.githubusercontent.com/mozers3/POS-Services-Manager/main'
 }
 
@@ -45,7 +45,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 # ==============================================================================
 $Date = Get-Date
 $Service = @{
-	DC  = '"Dual Connector Service"'
+	DC  = 'DCService'
 	PBF = 'PBF Proxy Service'
 	OFD = 'OFD Proxy Service'
 }
@@ -412,13 +412,14 @@ function Show-SysInfo {
 		$TargetHost = "82.196.67.118"
 
 		$Host.UI.RawUI.ForegroundColor = "Gray"
-		$esc = [char]27 
+		$esc = [char]27
 		$green = "$esc[32m"
 		$white = "$esc[97m"
 		$reset = "$esc[0m"
 
-		Write-Host "Хост     ${white}$TargetHost${reset} - " -NoNewline
+		Write-Host "Хост:     ${white}$TargetHost${reset} - " -NoNewline
 		Write-Status (Test-HostPing $TargetHost)
+		Write-Host "Порты:"
 
 		$Ports = @(
 			@{ Name = "Параметры (HTTP)"; Port = 15603 },
@@ -427,16 +428,32 @@ function Show-SysInfo {
 		)
 
 		foreach ($p in $Ports) {
-			Write-Host "$($p.Name) ${white}$($p.Port)${reset} - " -NoNewline
+			Write-Host " $($p.Name) ${white}$($p.Port)${reset} - " -NoNewline
 			Write-Status (Test-TcpPort -ComputerName $TargetHost -Port $p.Port)
 		}
+	}
+
+	function Get-ServicePath {
+		param ([string]$ServiceName)
+		$servicePath = 'НЕ УСТАНОВЛЕН'
+		$path = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+		if (Test-Path $path) {
+			$imagePath = (Get-ItemProperty $path).ImagePath
+			$servicePath = if ($ServiceName -eq 'DCService') {
+				$imagePath -replace '^"?(.+)\\bin\\.*', '$1'
+			} else {
+				$imagePath -replace '^"?(.+)\\.*', '$1'
+			}
+		}
+		return $servicePath
 	}
 
 	$os  = (Get-CimInstance Win32_OperatingSystem).Caption
 	$bit = if ([Environment]::Is64BitOperatingSystem) {'64-bit'} else {'32-bit'}
 
-	$java = (Get-ItemProperty 'HKLM:\SOFTWARE\JavaSoft\Java Runtime Environment' -ErrorAction SilentlyContinue).CurrentVersion
-	if (-not $java) { $java = 'not installed' }
+	$key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('SOFTWARE\JavaSoft\Java Runtime Environment')
+	if ($key) { $java = $key.GetValue('CurrentVersion') }
+	if ($java) { $java = "Версия $java" } else { $java = 'НЕ УСТАНОВЛЕН' }
 
 	$net = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP' -Recurse -ErrorAction SilentlyContinue |
 		   Where-Object { $_.GetValue('Install') -eq 1 -and $_.GetValue('Version') } |
@@ -444,12 +461,23 @@ function Show-SysInfo {
 		   Sort-Object -Unique -Descending
 	if (-not $net) { $net = 'not installed' } else { $net = $net -join ', ' }
 
-	Write-Output "Операционная система: $os"
-	Write-Output "Разрядность: $bit"
-	Write-Output "Java Runtime: $java"
-	Write-Output "NET Framework: $net"
-
+	Write-Host "Операционная система:"
+	Write-Host "  $os ($bit)"
+	Write-Host "_______________________________________"
+	Write-Host "Для UniTodi P8 Bio или Aisino A99 Lite"
+	Write-Host "  NET Framework: $net"
+	Write-Host ""
+	Write-Host "  PBF Proxy: $(Get-ServicePath 'PBF Proxy Service')"
+	Write-Host "  или"
+	Write-Host "  OFD Proxy: $(Get-ServicePath 'OFD Proxy Service')"
+	Write-Host "_______________________________________"
+	Write-Host "Для других терминалов"
+	Write-Host "  Java Runtime: $java"
+	Write-Host ""
+	Write-Host "  Dual Connector 2: $(Get-ServicePath 'DCService')"
+	Write-Host "_______________________________________"
 	Write-Host "Сервер процессинга:"
+	Write-Host ""
 	Check-Host
 	Write-Host ""
 
@@ -677,7 +705,7 @@ function List-COM-Ports {
 			'VID_1A86&PID_7523' = 'Aisino A99 Lite'
 			'VID_1234&PID_0101' = 'PAX Q25'
 			'VID_2FB8&PID_1102' = 'PAX Q25'
-			'VID_2FB8&PID_1101' = 'PAX D230'
+			'VID_2FB8&PID_1101' = 'PAX D230/D270'
 			'VID_2FB8&PID_3101' = 'PAX S210 Pinpad'
 			'VID_18D1&PID_4001' = 'Feitian F20'
 		}
@@ -833,13 +861,13 @@ function IniContent {
 function Get-ServiceFiles {
 	param ([string]$ServiceName)
 
-	$svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-	if (-not $svc) {return ""}
+	$srvPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+	if (-not (Test-Path $srvPath)) { return "" }
+	$imagePath = (Get-ItemProperty $srvPath).ImagePath
 
 	switch ($ServiceName) {
 		{ $_ -in $Service.PBF, $Service.OFD } {
 			$srvCtrl = if ($ServiceName -eq $Service.PBF) { $frmMain.Tag.SrvCtrlPBF } else { $frmMain.Tag.SrvCtrlOFD }
-			$imagePath = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName").ImagePath
 			$servicePath = $imagePath -replace '^"?(.+)\\.*', '$1'
 			$inifile = "$servicePath\config.ini"
 			if ([System.IO.File]::Exists($inifile)) {
@@ -868,7 +896,6 @@ function Get-ServiceFiles {
 		}
 		$Service.DC {
 			$srvCtrl = $frmMain.Tag.SrvCtrlDC
-			$imagePath = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\DCService").ImagePath
 			$servicePath = $imagePath -replace '^"?(.+)\\bin\\.*', '$1'
 			$xmlfile = Join-Path $servicePath "config\Connector.xml"
 			if ([System.IO.File]::Exists($xmlfile)) {
