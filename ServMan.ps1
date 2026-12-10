@@ -1,7 +1,7 @@
 ﻿param ([string]$cmdLine)
 $Config = @{
 	Title             = 'POS Services Manager'
-	Version           = '1.14.0.27'
+	Version           = '1.15.0.28'
 	ServerUrl         = 'https://raw.githubusercontent.com/mozers3/POS-Services-Manager/main'
 }
 
@@ -372,70 +372,69 @@ function Log-Viewer {
 }
 
 function Show-SysInfo {
-	function Check-Host {
-		function Write-Status {
-			param([bool]$Ok)
-			if ($Ok) {
-				Write-Host "[ДОСТУПЕН]" -ForegroundColor Green
-			} else {
-				Write-Host "[НЕ ДОСТУПЕН]" -ForegroundColor Red
+	$form = New-Object System.Windows.Forms.Form
+	$form.Text = "Сведения о системе"
+	$form.Size = New-Object System.Drawing.Size(800, 600)
+	$form.BackColor = [System.Drawing.Color]::FromArgb(252, 252, 252)
+	$form.Padding = "10, 10, 10, 10"
+
+	$rtb = New-Object System.Windows.Forms.RichTextBox
+	$rtb.Dock = 'Fill'
+	$rtb.ReadOnly = $true
+	$rtb.BorderStyle = 'None'
+	$rtb.BackColor = [System.Drawing.Color]::FromArgb(252, 252, 252)
+	$rtb.Font = New-Object System.Drawing.Font("Segoe UI", 12)
+	$form.Controls.Add($rtb)
+
+	$styles = @(
+		@{ Color = "DimGray"; Font = "Consolas, 11pt" }              # 0: Обычный текст (ключи)
+		@{ Color = "RoyalBlue"; Font = "MS Sans Serife, 10pt" }      # 1: Значения (пути, версии)
+		@{ Color = "Navy"; Font = "Segoe UI, 12pt, style=Bold" }     # 2: Заголовки блоков
+		@{ Color = "Black"; Font = "Consolas, 11pt" }                # 3: Обычные значения
+		@{ Color = "Green"; Font = "Courier New, 10pt, style=Bold" } # 4: Статус "Доступен"
+		@{ Color = "Red"; Font = "Courier New, 10pt, style=Bold" }   # 5: Статус "Не доступен" / Ошибки
+		@{ Color = "Gray"; Font = "Courier New, 10pt, style=Bold" }  # 6: Статус "Не установлен"
+	)
+
+	function Write-Stylized {
+		param([string]$Text)
+
+		$rtb.SelectionStart  = $rtb.TextLength
+		$rtb.SelectionLength = 0
+
+		$currentStyle = 0
+		$appliedStyle = -1
+		$start = 0
+
+		for ($i = 0; $i -lt $Text.Length; $i++) {
+			if ($Text[$i] -eq '@' -and ($i + 1) -lt $Text.Length -and $Text[$i + 1] -match '^\d$') {
+				if ($i -gt $start) {
+					if ($appliedStyle -ne $currentStyle) {
+						$s = $styles[$currentStyle]
+						$rtb.SelectionColor = $s.Color
+						$rtb.SelectionFont  = $s.Font
+						$appliedStyle = $currentStyle
+					}
+					$rtb.AppendText($Text.Substring($start, $i - $start))
+				}
+				$currentStyle = [int]::Parse($Text[$i + 1])
+				$i++
+				$start = $i + 1
 			}
 		}
-
-		function Test-HostPing {
-			param([string]$ComputerName, [int]$Timeout = 2000)
-			try {
-				$ping = New-Object System.Net.NetworkInformation.Ping
-				$reply = $ping.Send($ComputerName, $Timeout)
-				return ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
-			} catch {
-				return $false
+		if ($start -lt $Text.Length) {
+			if ($appliedStyle -ne $currentStyle) {
+				$s = $styles[$currentStyle]
+				$rtb.SelectionColor = $s.Color
+				$rtb.SelectionFont  = $s.Font
 			}
-		}
-
-		function Test-TcpPort {
-			param([string]$ComputerName, [int]$Port, [int]$Timeout = 2000)
-			$client = New-Object System.Net.Sockets.TcpClient
-			try {
-				$async = $client.BeginConnect($ComputerName, $Port, $null, $null)
-				$success = $async.AsyncWaitHandle.WaitOne($Timeout, $false)
-				if (-not $success) { return $false }
-				$client.EndConnect($async)
-				return $true
-			} catch {
-				return $false
-			} finally {
-				$client.Close()
-			}
-		}
-
-		$TargetHost = "82.196.67.118"
-
-		$Host.UI.RawUI.ForegroundColor = "Gray"
-		$esc = [char]27
-		$green = "$esc[32m"
-		$white = "$esc[97m"
-		$reset = "$esc[0m"
-
-		Write-Host "Хост:     ${white}$TargetHost${reset} - " -NoNewline
-		Write-Status (Test-HostPing $TargetHost)
-		Write-Host "Порты:"
-
-		$Ports = @(
-			@{ Name = "Параметры (HTTP)"; Port = 15603 },
-			@{ Name = "Параметры (SA)  "; Port = 15613 },
-			@{ Name = "Ключи           "; Port = 15619 }
-		)
-
-		foreach ($p in $Ports) {
-			Write-Host " $($p.Name) ${white}$($p.Port)${reset} - " -NoNewline
-			Write-Status (Test-TcpPort -ComputerName $TargetHost -Port $p.Port)
+			$rtb.AppendText($Text.Substring($start))
 		}
 	}
 
 	function Get-ServicePath {
 		param ([string]$ServiceName)
-		$servicePath = 'НЕ УСТАНОВЛЕН'
+		$servicePath = '@6НЕ УСТАНОВЛЕН'
 		$path = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
 		if (Test-Path $path) {
 			$imagePath = (Get-ItemProperty $path).ImagePath
@@ -445,43 +444,94 @@ function Show-SysInfo {
 				$imagePath -replace '^"?(.+)\\.*', '$1'
 			}
 		}
-		return $servicePath
+		return "@1$servicePath"
 	}
 
-	$os  = (Get-CimInstance Win32_OperatingSystem).Caption
-	$bit = if ([Environment]::Is64BitOperatingSystem) {'64-bit'} else {'32-bit'}
+	function Test-HostPing {
+		param([string]$ComputerName, [int]$Timeout = 2000)
+		try {
+			$ping = New-Object System.Net.NetworkInformation.Ping
+			$reply = $ping.Send($ComputerName, $Timeout)
+			return ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
+		} catch {
+			return $false
+		}
+	}
 
-	$key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('SOFTWARE\JavaSoft\Java Runtime Environment')
-	if ($key) { $java = $key.GetValue('CurrentVersion') }
-	if ($java) { $java = "Версия $java" } else { $java = 'НЕ УСТАНОВЛЕН' }
+	function Test-TcpPort {
+		param([string]$ComputerName, [int]$Port, [int]$Timeout = 2000)
+		$client = New-Object System.Net.Sockets.TcpClient
+		try {
+			$async = $client.BeginConnect($ComputerName, $Port, $null, $null)
+			$success = $async.AsyncWaitHandle.WaitOne($Timeout, $false)
+			if (-not $success) { return $false }
+			$client.EndConnect($async)
+			return $true
+		} catch {
+			return $false
+		} finally {
+			$client.Close()
+		}
+	}
+
+	$winver = (Get-CimInstance Win32_OperatingSystem).Caption
+	$winbit = if ([Environment]::Is64BitOperatingSystem) {'64-bit'} else {'32-bit'}
 
 	$net = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP' -Recurse -ErrorAction SilentlyContinue |
 		   Where-Object { $_.GetValue('Install') -eq 1 -and $_.GetValue('Version') } |
 		   ForEach-Object { $_.GetValue('Version') } |
 		   Sort-Object -Unique -Descending
-	if (-not $net) { $net = 'not installed' } else { $net = $net -join ', ' }
+	if (-not $net) { $net = '@6НЕ УСТАНОВЛЕН' } else { $net = '@1' + ($net -join ', ') }
 
-	Write-Host "Операционная система:"
-	Write-Host "  $os ($bit)"
-	Write-Host "_______________________________________"
-	Write-Host "Для UniTodi P8 Bio или Aisino A99 Lite"
-	Write-Host "  NET Framework: $net"
-	Write-Host ""
-	Write-Host "  PBF Proxy: $(Get-ServicePath 'PBF Proxy Service')"
-	Write-Host "  или"
-	Write-Host "  OFD Proxy: $(Get-ServicePath 'OFD Proxy Service')"
-	Write-Host "_______________________________________"
-	Write-Host "Для других терминалов"
-	Write-Host "  Java Runtime: $java"
-	Write-Host ""
-	Write-Host "  Dual Connector 2: $(Get-ServicePath 'DCService')"
-	Write-Host "_______________________________________"
-	Write-Host "Сервер процессинга:"
-	Write-Host ""
-	Check-Host
-	Write-Host ""
+	$pbf = Get-ServicePath 'PBF Proxy Service'
+	$ofd = Get-ServicePath 'OFD Proxy Service'
 
-	[void][Console]::ReadKey($true)
+	$key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('SOFTWARE\JavaSoft\Java Runtime Environment')
+	if ($key) { $java = $key.GetValue('CurrentVersion') }
+	if ($java) { $java = "@1Версия $java" } else { $java = '@6НЕ УСТАНОВЛЕН' }
+
+	$dc = Get-ServicePath 'DCService'
+
+	$TargetHost = '82.196.67.118'
+	$ping = if (Test-HostPing $TargetHost) { '@4[ДОСТУПЕН]' } else { '@5[НЕ ДОСТУПЕН]' }
+
+	$ports = @()
+	foreach ($p in 15603, 15613, 15619) {
+		$ports += if (Test-TcpPort -ComputerName $TargetHost -Port $p) { '@4[ДОСТУПЕН]' } else { '@5[НЕ ДОСТУПЕН]' }
+	}
+
+	$stylizedText = @"
+@2Операционная система:
+
+@3  $winver ($winbit)
+@2_____________________________________________________________
+Для UniTodi P8 Bio или Aisino A99 Lite
+
+@3  NET Framework: $net
+
+@3  PBF Proxy: $pbf
+@0    или
+@3  OFD Proxy: $ofd
+@2_____________________________________________________________
+Для других терминалов
+
+@3  Java Runtime: $java
+
+@3  Dual Connector 2: $dc
+@2_____________________________________________________________
+Сервер процессинга:
+
+@3Хост:     82.196.67.118 - $ping
+@0Порты:
+@3 Параметры (HTTP) 15603 - $($ports[0])
+@3 Параметры (SA)   15613 - $($ports[1])
+@3 Ключи            15619 - $($ports[2])
+
+"@
+
+	Write-Stylized $stylizedText
+
+	[void]$form.Show()
 }
 
 function Create-Form {
@@ -604,11 +654,7 @@ function Create-Form {
 	$menuStrip = New-Object System.Windows.Forms.MenuStrip
 	$menuItem = New-Object System.Windows.Forms.ToolStripMenuItem
 	$menuItem.Text = "Сведения о системе"
-	$menuItem.Add_Click({
-		$funcString = ${function:Show-SysInfo}.ToString()
-		$encodedCommand = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes("function Info {$funcString} Info"))
-		Start-Process -FilePath "powershell.exe" -ArgumentList "-EncodedCommand", $encodedCommand
-	})
+	$menuItem.Add_Click({ Show-SysInfo })
 	[void]$menuStrip.Items.Add($menuItem)
 	$form.MainMenuStrip = $menuStrip
 	[void]$form.Controls.Add($menuStrip)
