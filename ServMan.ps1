@@ -1,7 +1,7 @@
 ﻿param ([string]$cmdLine)
 $Config = @{
 	Title             = 'POS Services Manager'
-	Version           = '1.15.0.28'
+	Version           = '1.15.0.30'
 	ServerUrl         = 'https://raw.githubusercontent.com/mozers3/POS-Services-Manager/main'
 }
 
@@ -285,7 +285,7 @@ function Get-Update {
 
 	if ([string]::IsNullOrEmpty($remoteVersion)) { return $null }
 	$ver, $hash = $remoteVersion.Split('*')
-	if ($ver -eq $Config.Version) { return $null }
+	if ([version]($ver.Split('.')[0..1] -join '.') -le [version]($Config.Version.Split('.')[0..1] -join '.')) { return $null }
 
 	$msg = "Доступна новая версия приложения: $ver`n`nВыполнить обновление?"
 	$result = [System.Windows.Forms.MessageBox]::Show($msg, "$($Config.Title) $($Config.Version)", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -372,28 +372,29 @@ function Log-Viewer {
 }
 
 function Show-SysInfo {
+	$background = [System.Drawing.Color]::FromArgb(252, 252, 252)
+
 	$form = New-Object System.Windows.Forms.Form
 	$form.Text = "Сведения о системе"
-	$form.Size = New-Object System.Drawing.Size(800, 600)
-	$form.BackColor = [System.Drawing.Color]::FromArgb(252, 252, 252)
+	$form.Size = New-Object System.Drawing.Size(600, 600)
+	$form.BackColor = $background
 	$form.Padding = "10, 10, 10, 10"
 
 	$rtb = New-Object System.Windows.Forms.RichTextBox
 	$rtb.Dock = 'Fill'
 	$rtb.ReadOnly = $true
 	$rtb.BorderStyle = 'None'
-	$rtb.BackColor = [System.Drawing.Color]::FromArgb(252, 252, 252)
-	$rtb.Font = New-Object System.Drawing.Font("Segoe UI", 12)
+	$rtb.BackColor = $background
 	$form.Controls.Add($rtb)
 
 	$styles = @(
 		@{ Color = "DimGray"; Font = "Consolas, 11pt" }              # 0: Обычный текст (ключи)
-		@{ Color = "RoyalBlue"; Font = "MS Sans Serife, 10pt" }      # 1: Значения (пути, версии)
-		@{ Color = "Navy"; Font = "Segoe UI, 12pt, style=Bold" }     # 2: Заголовки блоков
+		@{ Color = "RoyalBlue"; Font = "MS Sans Serife, 10pt" }      # 1: Значения
+		@{ Color = "Navy"; Font = "Segoe UI, 12pt, style=Bold" }     # 2: Заголовки
 		@{ Color = "Black"; Font = "Consolas, 11pt" }                # 3: Обычные значения
-		@{ Color = "Green"; Font = "Courier New, 10pt, style=Bold" } # 4: Статус "Доступен"
-		@{ Color = "Red"; Font = "Courier New, 10pt, style=Bold" }   # 5: Статус "Не доступен" / Ошибки
-		@{ Color = "Gray"; Font = "Courier New, 10pt, style=Bold" }  # 6: Статус "Не установлен"
+		@{ Color = "Green"; Font = "Courier New, 10pt, style=Bold" } # 4: "Доступен"
+		@{ Color = "Red"; Font = "Courier New, 10pt, style=Bold" }   # 5: "Не доступен"
+		@{ Color = "Gray"; Font = "Courier New, 10pt, style=Bold" }  # 6: "Не установлен"
 	)
 
 	function Write-Stylized {
@@ -481,7 +482,7 @@ function Show-SysInfo {
 		   Where-Object { $_.GetValue('Install') -eq 1 -and $_.GetValue('Version') } |
 		   ForEach-Object { $_.GetValue('Version') } |
 		   Sort-Object -Unique -Descending
-	if (-not $net) { $net = '@6НЕ УСТАНОВЛЕН' } else { $net = '@1' + ($net -join ', ') }
+	if ($net) { $net = '@1' + ($net -join ', ') } else { $net = '@6НЕ УСТАНОВЛЕН' }
 
 	$pbf = Get-ServicePath 'PBF Proxy Service'
 	$ofd = Get-ServicePath 'OFD Proxy Service'
